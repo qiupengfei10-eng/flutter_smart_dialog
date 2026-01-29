@@ -25,54 +25,29 @@ class SmartDialogWidget extends StatefulWidget {
     required this.useAnimation,
     required this.animationType,
     required this.nonAnimationTypes,
-    required this.animationBuilder,
+    this.animationBuilder,
     required this.maskColor,
     required this.maskWidget,
     required this.maskTriggerType,
     required this.ignoreArea,
   }) : super(key: key);
 
-  /// 内容widget
   final Widget child;
-
-  ///widget controller
   final SmartDialogWidgetController controller;
-
-  /// 点击遮罩
   final VoidCallback onMask;
-
-  /// 内容控件方向
   final Alignment alignment;
-
-  /// 是否穿透背景,交互背景之后控件
   final bool usePenetrate;
-
-  /// 动画时间
   final Duration animationTime;
-
-  /// 是否使用动画
   final bool useAnimation;
-
-  /// 是否使用Loading情况；true:内容体使用渐隐动画  false：内容体使用缩放动画
-  /// 仅仅针对中间位置的控件
   final SmartAnimationType animationType;
-
-  /// 无动画类型
   final List<SmartNonAnimationType> nonAnimationTypes;
 
-  /// 自定义动画
+  /// show 动画
   final AnimationBuilder? animationBuilder;
 
-  /// 遮罩颜色
   final Color maskColor;
-
-  /// 自定义遮罩Widget
   final Widget? maskWidget;
-
-  /// 遮罩点击时, 被触发的时机
   final SmartMaskTriggerType maskTriggerType;
-
-  /// dialog占位,忽略区域
   final Rect? ignoreArea;
 
   @override
@@ -82,52 +57,52 @@ class SmartDialogWidget extends StatefulWidget {
 class _SmartDialogWidgetState extends State<SmartDialogWidget>
     with TickerProviderStateMixin {
   AnimationController? _maskController;
-  late AnimationController _bodyController;
+  late AnimationController _showController;
+  late AnimationController _dismissController;
+
   AnimationParam? _animationParam;
+
+  /// ✅ 是否启用「默认双动画」
+  bool get _useDefaultAnimation {
+    return widget.useAnimation &&
+        widget.animationType == SmartAnimationType.moloDefault &&
+        widget.alignment == Alignment.center;
+  }
 
   @override
   void initState() {
-    _resetState();
-
     super.initState();
+    _initControllers();
   }
 
-  void _resetState() {
-    var startTime = widget.animationTime;
-    var openDialog = SmartNonAnimationType.openDialog_nonAnimation;
-    if (widget.nonAnimationTypes.contains(openDialog)) {
-      startTime = Duration.zero;
-    }
-    if (!widget.useAnimation) {
-      startTime = Duration.zero;
+  void _initControllers() {
+    var duration = widget.animationTime;
+
+    if (!widget.useAnimation ||
+        widget.nonAnimationTypes
+            .contains(SmartNonAnimationType.openDialog_nonAnimation)) {
+      duration = Duration.zero;
     }
 
-    if (_maskController == null) {
-      _maskController = AnimationController(vsync: this, duration: startTime);
-      _bodyController = AnimationController(vsync: this, duration: startTime);
+    _maskController = AnimationController(vsync: this, duration: duration);
+    _showController = AnimationController(vsync: this, duration: duration);
+    _dismissController = AnimationController(vsync: this, duration: duration);
 
-      _maskController!.duration = startTime;
-      _bodyController.duration = startTime;
-      _maskController!.forward();
-      _bodyController.forward();
-    } else {
-      _maskController!.duration = startTime;
-      _bodyController.duration = startTime;
-      _bodyController.value = 0;
-      _bodyController.forward();
-    }
+    _maskController!.forward();
+    _showController.forward();
 
     ViewUtils.addSafeUse(() {
       _animationParam?.onForward?.call();
     });
 
-    //bind controller
     widget.controller._bind(this);
   }
 
   @override
   void didUpdateWidget(covariant SmartDialogWidget oldWidget) {
-    if (oldWidget.child != widget.child) _resetState();
+    if (oldWidget.child != widget.child) {
+      _initControllers();
+    }
     super.didUpdateWidget(oldWidget);
   }
 
@@ -135,39 +110,50 @@ class _SmartDialogWidgetState extends State<SmartDialogWidget>
   Widget build(BuildContext context) {
     return Padding(
       padding: EdgeInsets.only(
-        left: widget.ignoreArea?.left ?? 0.0,
-        top: widget.ignoreArea?.top ?? 0.0,
-        right: widget.ignoreArea?.right ?? 0.0,
-        bottom: widget.ignoreArea?.bottom ?? 0.0,
+        left: widget.ignoreArea?.left ?? 0,
+        top: widget.ignoreArea?.top ?? 0,
+        right: widget.ignoreArea?.right ?? 0,
+        bottom: widget.ignoreArea?.bottom ?? 0,
       ),
-      child: Stack(children: [
-        //暗色背景widget动画
-        MaskEvent(
-          maskTriggerType: widget.maskTriggerType,
-          onMask: widget.onMask,
-          child: MaskAnimation(
-            controller: _maskController!,
-            maskColor: widget.maskColor,
-            maskWidget: widget.maskWidget,
-            usePenetrate: widget.usePenetrate,
+      child: Stack(
+        children: [
+          /// 遮罩
+          MaskEvent(
+            maskTriggerType: widget.maskTriggerType,
+            onMask: widget.onMask,
+            child: MaskAnimation(
+              controller: _maskController!,
+              maskColor: widget.maskColor,
+              maskWidget: widget.maskWidget,
+              usePenetrate: widget.usePenetrate,
+            ),
           ),
-        ),
 
-        //内容Widget动画
-        Container(
-          alignment: widget.alignment,
-          child: _buildBodyAnimation(),
-        ),
-      ]),
+          /// 内容
+          Container(
+            alignment: widget.alignment,
+            child: _buildAnimatedBody(),
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _buildBodyAnimation() {
-    var child = widget.child;
+  /// =================================================
+  /// 🎬 内容动画（show + dismiss 解耦）
+  /// =================================================
+  Widget _buildAnimatedBody() {
+    Widget content = widget.child;
+
+    if (_useDefaultAnimation) {
+      content = _defaultDismissAnimation(_dismissController, content);
+      return _defaultShowAnimation(_showController, content);
+    }
+
     if (widget.animationBuilder != null) {
-      return widget.animationBuilder!.call(
-        _bodyController,
-        child,
+      return widget.animationBuilder!(
+        _showController,
+        content,
         _animationParam = AnimationParam(
           alignment: widget.alignment,
           animationTime: widget.animationTime,
@@ -175,72 +161,80 @@ class _SmartDialogWidgetState extends State<SmartDialogWidget>
       );
     }
 
-    var type = widget.animationType;
-    Widget fade = FadeAnimation(controller: _bodyController, child: child);
-    Widget scale = ScaleAnimation(controller: _bodyController, child: child);
-    Widget slide = SlideAnimation(
-      controller: _bodyController,
-      alignment: widget.alignment,
-      child: child,
-    );
-    Widget animation = fade;
-
-    //select different animation
-    if (type == SmartAnimationType.fade) {
-      animation = fade;
-    } else if (type == SmartAnimationType.scale) {
-      animation = scale;
-    } else if (type == SmartAnimationType.centerFade_otherSlide) {
-      if (widget.alignment == Alignment.center) {
-        animation = fade;
-      } else {
-        animation = slide;
-      }
-    } else if (type == SmartAnimationType.centerScale_otherSlide) {
-      if (widget.alignment == Alignment.center) {
-        animation = scale;
-      } else {
-        animation = slide;
-      }
-    }
-    return animation;
+    return _buildOriginalAnimation(content);
   }
 
-  ///等待动画结束,关闭动画资源
+  /// =================================================
+  /// 原 SmartDialog 默认动画（完全保留）
+  /// =================================================
+  Widget _buildOriginalAnimation(Widget content) {
+    Widget fade = FadeAnimation(controller: _showController, child: content);
+    Widget scale = ScaleAnimation(controller: _showController, child: content);
+    Widget slide = SlideAnimation(
+      controller: _showController,
+      alignment: widget.alignment,
+      child: content,
+    );
+
+    switch (widget.animationType) {
+      case SmartAnimationType.fade:
+        return fade;
+      case SmartAnimationType.scale:
+        return scale;
+      case SmartAnimationType.centerFade_otherSlide:
+        return widget.alignment == Alignment.center ? fade : slide;
+      case SmartAnimationType.centerScale_otherSlide:
+        return widget.alignment == Alignment.center ? scale : slide;
+      case SmartAnimationType.moloDefault:
+        return widget.alignment == Alignment.center ? scale : slide;
+    }
+  }
+
+  /// =================================================
+  /// dismiss 逻辑
+  /// =================================================
   Future<void> dismiss({CloseType closeType = CloseType.normal}) async {
     if (_maskController == null) return;
 
-    // dismiss type
-    var endTime = widget.animationTime;
+    var duration = widget.animationTime;
+
     for (var dismissType in widget.nonAnimationTypes) {
       if (widget.controller.judgeDismissDialogType(closeType, dismissType)) {
-        endTime = Duration.zero;
+        duration = Duration.zero;
       }
     }
+
     if (!widget.useAnimation) {
-      endTime = Duration.zero;
+      duration = Duration.zero;
     }
 
-    _maskController!.duration = endTime;
-    _bodyController.duration = endTime;
+    _maskController!.duration = duration;
+    _showController.duration = duration;
+    _dismissController.duration = duration;
 
-    //over animation
+    if (_useDefaultAnimation) {
+      await _dismissController.forward(from: 0);
+    } else {
+      _showController.reverse();
+    }
+
     _maskController!.reverse();
-    _bodyController.reverse();
     _animationParam?.onDismiss?.call();
-    await Future.delayed(endTime);
+    await Future.delayed(duration);
   }
 
   @override
   void dispose() {
     _maskController?.dispose();
-    _maskController = null;
-    _bodyController.dispose();
-
+    _showController.dispose();
+    _dismissController.dispose();
     super.dispose();
   }
 }
 
+/// =================================================
+/// controller
+/// =================================================
 class SmartDialogWidgetController extends BaseController {
   _SmartDialogWidgetState? _state;
 
@@ -252,4 +246,60 @@ class SmartDialogWidgetController extends BaseController {
   Future<void> dismiss({CloseType closeType = CloseType.normal}) async {
     await _state?.dismiss(closeType: closeType);
   }
+}
+
+/// =================================================
+/// 默认 show 动画
+/// =================================================
+Widget _defaultShowAnimation(
+  AnimationController controller,
+  Widget child,
+) {
+  final scale = TweenSequence<double>([
+    TweenSequenceItem(
+      tween:
+          Tween(begin: 0.6, end: 1.12).chain(CurveTween(curve: Curves.easeOut)),
+      weight: 40,
+    ),
+    TweenSequenceItem(
+      tween: Tween(begin: 1.12, end: 0.95)
+          .chain(CurveTween(curve: Curves.easeInOut)),
+      weight: 30,
+    ),
+    TweenSequenceItem(
+      tween: Tween(begin: 0.95, end: 1.05)
+          .chain(CurveTween(curve: Curves.easeInOut)),
+      weight: 20,
+    ),
+    TweenSequenceItem(
+      tween:
+          Tween(begin: 1.05, end: 1.0).chain(CurveTween(curve: Curves.easeOut)),
+      weight: 10,
+    ),
+  ]).animate(controller);
+
+  return ScaleTransition(scale: scale, child: child);
+}
+
+/// =================================================
+/// 默认 dismiss 动画
+/// =================================================
+Widget _defaultDismissAnimation(
+  AnimationController controller,
+  Widget child,
+) {
+  final scale = TweenSequence<double>([
+    TweenSequenceItem(
+      tween:
+          Tween(begin: 1.0, end: 1.12).chain(CurveTween(curve: Curves.linear)),
+      weight: 60,
+    ),
+    TweenSequenceItem(
+      tween:
+          Tween(begin: 1.12, end: 0.0).chain(CurveTween(curve: Curves.linear)),
+      weight: 40,
+    ),
+  ]).animate(controller);
+
+  return ScaleTransition(scale: scale, child: child);
 }

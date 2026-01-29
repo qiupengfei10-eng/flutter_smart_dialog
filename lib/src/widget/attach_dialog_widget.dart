@@ -126,13 +126,20 @@ class _AttachDialogWidgetState extends State<AttachDialogWidget>
     with TickerProviderStateMixin {
   // animation
   AnimationController? _maskController;
-  late AnimationController _bodyController;
+  late AnimationController _showController;
+  late AnimationController _dismissController;
   AnimationParam? _animationParam;
 
   // target info
   Alignment? _scaleAlignment;
 
   late Widget _child;
+
+  /// ✅ 是否启用「默认双动画」
+  bool get _useDefaultAnimation {
+    return widget.useAnimation &&
+        widget.animationType == SmartAnimationType.moloDefault;
+  }
 
   @override
   void initState() {
@@ -154,17 +161,19 @@ class _AttachDialogWidgetState extends State<AttachDialogWidget>
 
     if (_maskController == null) {
       _maskController = AnimationController(vsync: this, duration: startTime);
-      _bodyController = AnimationController(vsync: this, duration: startTime);
+      _showController = AnimationController(vsync: this, duration: startTime);
+      _dismissController =
+          AnimationController(vsync: this, duration: startTime);
 
       _maskController!.duration = startTime;
-      _bodyController.duration = startTime;
+      _showController.duration = startTime;
       _maskController!.forward();
-      _bodyController.forward();
+      _showController.forward();
     } else {
       _maskController!.duration = startTime;
-      _bodyController.duration = startTime;
-      _bodyController.value = 0;
-      _bodyController.forward();
+      _showController.duration = startTime;
+      _showController.value = 0;
+      _showController.forward();
     }
 
     ViewUtils.addSafeUse(() {
@@ -304,7 +313,7 @@ class _AttachDialogWidgetState extends State<AttachDialogWidget>
     var alignment = adjustParam?.alignment ?? widget.alignment;
     if (widget.animationBuilder != null) {
       return widget.animationBuilder!.call(
-        _bodyController,
+        _showController,
         child,
         _animationParam = AnimationParam(
           alignment: alignment,
@@ -314,15 +323,15 @@ class _AttachDialogWidgetState extends State<AttachDialogWidget>
     }
 
     var type = widget.animationType;
-    Widget fade = FadeAnimation(controller: _bodyController, child: child);
+    Widget fade = FadeAnimation(controller: _showController, child: child);
     Widget scale = ScaleAnimation(
-      controller: _bodyController,
+      controller: _showController,
       alignment: _scaleAlignment ?? const Alignment(0, 0),
       child: child,
     );
     Widget size = SizeAnimation(
       alignment: alignment,
-      controller: _bodyController,
+      controller: _showController,
       child: child,
     );
     Widget animation = fade;
@@ -344,6 +353,8 @@ class _AttachDialogWidgetState extends State<AttachDialogWidget>
       } else {
         animation = size;
       }
+    } else if (type == SmartAnimationType.moloDefault) {
+      animation = _defaultDismissAnimation(_dismissController, scale);
     }
 
     return animation;
@@ -365,11 +376,15 @@ class _AttachDialogWidgetState extends State<AttachDialogWidget>
     }
 
     _maskController!.duration = endTime;
-    _bodyController.duration = endTime;
+    _showController.duration = endTime;
 
     //over animation
     _maskController!.reverse();
-    _bodyController.reverse();
+    if (_useDefaultAnimation) {
+      _dismissController.forward();
+    } else {
+      _showController.reverse();
+    }
     _animationParam?.onDismiss?.call();
     await Future.delayed(endTime);
   }
@@ -378,7 +393,8 @@ class _AttachDialogWidgetState extends State<AttachDialogWidget>
   void dispose() {
     _maskController?.dispose();
     _maskController = null;
-    _bodyController.dispose();
+    _showController.dispose();
+    _dismissController.dispose();
     super.dispose();
   }
 }
@@ -394,4 +410,24 @@ class AttachDialogController extends BaseController {
   Future<void> dismiss({CloseType closeType = CloseType.normal}) async {
     await _state?.dismiss(closeType: closeType);
   }
+}
+
+Widget _defaultDismissAnimation(
+  AnimationController controller,
+  Widget child,
+) {
+  final opacity = Tween<double>(
+    begin: 1.0,
+    end: 0.0,
+  ).animate(
+    CurvedAnimation(
+      parent: controller,
+      curve: Curves.easeOut,
+    ),
+  );
+
+  return FadeTransition(
+    opacity: opacity,
+    child: child,
+  );
 }

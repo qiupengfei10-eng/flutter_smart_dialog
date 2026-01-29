@@ -8,7 +8,7 @@ import 'enum_config.dart';
 class SmartConfigAttach {
   SmartConfigAttach({
     this.alignment = Alignment.bottomCenter,
-    this.animationType = SmartAnimationType.centerScale_otherSlide,
+    this.animationType = SmartAnimationType.moloDefault,
     this.animationTime = const Duration(milliseconds: 200),
     this.useAnimation = true,
     this.usePenetrate = false,

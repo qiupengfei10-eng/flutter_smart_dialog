@@ -125,6 +125,11 @@ enum SmartAnimationType {
   ///
   /// 中间位置的为缩放, 其他位置为位移动画
   centerScale_otherSlide,
+
+  /// The center position is the ScaleTransition, and the other positions are the SlideTransition
+  ///
+  /// 默认的动画效果
+  moloDefault,
 }
 
 /// The type of dialog await ending
